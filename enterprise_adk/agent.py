@@ -15,6 +15,7 @@ from .tools import (
 )
 
 DEFAULT_ADK_MODEL = os.getenv("ADK_MODEL", "gemini-2.5-flash")
+FLASH_THINKING = types.ThinkingConfig(thinking_level="LOW") if DEFAULT_ADK_MODEL == "gemini-3.5-flash" else None
 
 DISPATCHER_ASSISTANT_INSTRUCTION = """You are the PourHold Dispatcher Assistant for ReadyMix Concrete plant operations.
 
@@ -52,5 +53,7 @@ root_agent = Agent(
         get_workflow_trace,
         list_pending_exceptions,
     ],
-    generate_content_config=types.GenerateContentConfig(temperature=0.1),
+    generate_content_config=types.GenerateContentConfig(
+        temperature=0.1, max_output_tokens=900, thinking_config=FLASH_THINKING,
+    ),
 )

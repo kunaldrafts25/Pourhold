@@ -91,6 +91,14 @@ export function getHealth(): Promise<HealthResponse> {
   return apiFetch<HealthResponse>("/api/health");
 }
 
+export function requestOrderReview(token: string, orderId: string, signal: AbortSignal) {
+  return apiFetch<{ order_id: string; summary: string }>(
+    `/api/traces/${encodeURIComponent(orderId)}/review-summary`,
+    { method: "POST", signal },
+    token,
+  );
+}
+
 export function listShadowReviews(token: string): Promise<ShadowReview[]> {
   return apiFetch("/api/dispatch-shadow/reviews", {}, token);
 }

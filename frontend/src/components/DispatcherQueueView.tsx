@@ -1,4 +1,4 @@
-import { FormEvent, useEffect, useRef, useState } from "react";
+import { FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import type {
   ActorContext,
   DemoDeliveryRequest,
@@ -23,6 +23,7 @@ interface DispatcherQueueViewProps {
   reviewCaseId: string | null;
   reviewLoadId: string | null;
   trace: TraceResponse | null;
+  orderReview?: ReactNode;
   loading: boolean;
   actionBusy: boolean;
   queueStale: boolean;
@@ -58,6 +59,7 @@ export function DispatcherQueueView({
   reviewCaseId,
   reviewLoadId,
   trace,
+  orderReview,
   loading,
   actionBusy,
   queueStale,
@@ -501,7 +503,8 @@ export function DispatcherQueueView({
 
         {/* Right Column: Chronological Audit Timeline & Receipts */}
         <div className="ph-stack">
-          <div className="ph-card" data-testid="audit-timeline-card">
+          {orderReview}
+          <div className="ph-card" id="order-history" data-testid="audit-timeline-card">
             <div className="ph-card-head">
               <div>
                 <h2 className="ph-card-title">Order history</h2>

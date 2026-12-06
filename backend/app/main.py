@@ -13,6 +13,7 @@ from fastapi.staticfiles import StaticFiles
 from backend.app.auth import get_current_actor, require_caller, require_dispatcher
 from backend.app.config import Settings, load_settings
 from backend.app.dispatch_shadow import DispatchShadow, FixtureDispatchFeed, ShadowReviewRequest
+from backend.app.dispatcher_assistant import read_order_review, valid_agent_runtime
 from backend.app.domain import PourHoldService
 from backend.app.firestore_store import FirestoreStore
 from backend.app.models import (
@@ -29,6 +30,7 @@ from backend.app.models import (
     DemoTokenRequest,
     DemoTokenResponse,
     DispatcherActionResponse,
+    DispatcherReviewSummary,
     HealthResponse,
     LoadRecord,
     OrderDetailResponse,
@@ -68,6 +70,8 @@ def create_app(
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         cfg = settings or load_settings()
+        if cfg.dispatcher_assistant_enabled and not valid_agent_runtime(cfg.agent_engine_resource or ""):
+            raise ValueError("AGENT_ENGINE_RESOURCE must be a Google Cloud reasoning engine resource name.")
         repo = store or build_store(cfg)
         repo.initialize()
         if cfg.store_mode == "sqlite" and cfg.demo_simulator_enabled:
@@ -120,6 +124,7 @@ def create_app(
             store_mode=cfg.store_mode,
             demo_simulator_enabled=cfg.demo_simulator_enabled and cfg.store_mode == "sqlite",
             hosted_demo_enabled=cfg.hosted_demo_enabled,
+            dispatcher_assistant_enabled=cfg.dispatcher_assistant_enabled,
             gemini_configured=cfg.gemini_configured,
             firestore_configured=cfg.firestore_configured,
             enterprise_configured=cfg.enterprise_configured,
@@ -222,6 +227,24 @@ def create_app(
         actor: Annotated[ActorContext, Depends(get_current_actor)],
     ) -> TraceResponse:
         return _service(request).get_trace(actor, order_id)
+
+    @app.post("/api/traces/{order_id}/review-summary", response_model=DispatcherReviewSummary)
+    def review_summary(
+        request: Request,
+        order_id: str,
+        actor: Annotated[ActorContext, Depends(require_dispatcher)],
+    ) -> DispatcherReviewSummary:
+        cfg = _cfg(request)
+        if not cfg.dispatcher_assistant_enabled or not cfg.agent_engine_resource:
+            raise PourHoldError(404, "ASSISTANT_DISABLED", "The dispatch assistant is disabled.")
+        # This runtime uses the dedicated read credential for the fictional demo plant.
+        if actor.org_id != "demo-rmc" or actor.plant_scope != "PLANT-01":
+            raise PourHoldError(403, "FORBIDDEN_SCOPE", "This dispatch assistant is limited to the demo plant.")
+        order = _service(request).get_order_detail(actor, order_id).order
+        return DispatcherReviewSummary(
+            order_id=order.order_id,
+            summary=read_order_review(cfg.agent_engine_resource, order_id=order.order_id, actor_id=actor.actor_id),
+        )
 
     @app.get("/api/receipts/{operation_id}", response_model=ReceiptDetailResponse)
     def get_receipt(

@@ -199,6 +199,7 @@ export interface HealthResponse {
   store_mode: StoreMode;
   demo_simulator_enabled: boolean;
   hosted_demo_enabled: boolean;
+  dispatcher_assistant_enabled: boolean;
   gemini_configured: boolean;
   firestore_configured: boolean;
   enterprise_configured: boolean;

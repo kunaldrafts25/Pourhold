@@ -235,6 +235,40 @@ textarea {
   flex: 1;
 }
 
+.ph-review-scope,
+.ph-review-summary {
+  margin: 0;
+}
+
+.ph-review-summary {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.55;
+}
+
+.ph-review-facts {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr);
+  gap: 12px;
+  margin: 0;
+  padding: 10px 0;
+  border-block: 1px solid var(--border);
+}
+
+.ph-review-facts dt {
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.ph-review-facts dd {
+  margin: 2px 0 0;
+  font-weight: 650;
+}
+
+.ph-review-facts a {
+  color: var(--action);
+}
+
 .ph-welcome {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(190px, 0.4fr);

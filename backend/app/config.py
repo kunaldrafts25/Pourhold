@@ -113,6 +113,10 @@ class Settings:
     def enterprise_configured(self) -> bool:
         return bool(self.enterprise_app_id and self.agent_engine_resource)
 
+    @property
+    def dispatcher_assistant_enabled(self) -> bool:
+        return bool(self.hosted_demo_enabled and self.agent_engine_resource)
+
     def to_store_settings(self) -> StoreSettings:
         return StoreSettings(
             store_mode=self.store_mode,

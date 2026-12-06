@@ -24,6 +24,7 @@ import {
 } from "./components/CallerSessionView";
 import { DispatcherQueueView } from "./components/DispatcherQueueView";
 import { DispatchShadowPanel } from "./components/DispatchShadowPanel";
+import { OrderReviewSummary } from "./components/OrderReviewSummary";
 import type {
   ActionProposalRecord,
   ActorContext,
@@ -1042,6 +1043,9 @@ export function App() {
             reviewCaseId={actor?.role === "dispatcher" ? reviewTarget.get("case_id") : null}
             reviewLoadId={actor?.role === "dispatcher" ? reviewTarget.get("load_id") : null}
             trace={trace}
+            orderReview={health.dispatcher_assistant_enabled && actor?.role === "dispatcher" && token && orders.some(
+              (order) => order.order_id === selectedOrderId,
+            ) ? <OrderReviewSummary key={selectedOrderId} token={token} orderId={selectedOrderId} trace={trace} /> : null}
             loading={dispatchLoading}
             actionBusy={actionBusy}
             queueStale={queueStale}
