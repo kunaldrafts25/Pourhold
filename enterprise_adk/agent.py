@@ -54,6 +54,6 @@ root_agent = Agent(
         list_pending_exceptions,
     ],
     generate_content_config=types.GenerateContentConfig(
-        temperature=0.1, max_output_tokens=900, thinking_config=FLASH_THINKING,
+        temperature=0.1, max_output_tokens=2400, thinking_config=FLASH_THINKING,
     ),
 )

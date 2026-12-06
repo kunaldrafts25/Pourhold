@@ -20,7 +20,9 @@ class PourHoldRuntime(AdkApp):
         """Run a fresh read-only review without requiring persistent ADK chat session access."""
         runner = InMemoryRunner(agent=root_agent, app_name="pourhold_handoff")
         session = await runner.session_service.create_session(app_name=runner.app_name, user_id=user_id)
-        content = types.Content(role="user", parts=[types.Part(text=message)])
+        content = types.Content(role="user", parts=[types.Part(
+            text=message + "\nUse short plain-text sentences. Put the latest verified receipt and its outcome first."
+        )])
         async for event in runner.run_async(user_id=user_id, session_id=session.id, new_message=content):
             yield event.model_dump(mode="json", exclude_none=True)
 
