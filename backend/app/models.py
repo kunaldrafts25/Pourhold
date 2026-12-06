@@ -264,6 +264,7 @@ class HealthResponse(BaseModel):
     store_mode: Literal["sqlite", "firestore"]
     demo_simulator_enabled: bool
     hosted_demo_enabled: bool = False
+    public_demo_enabled: bool = False
     dispatcher_assistant_enabled: bool = False
     gemini_configured: bool
     firestore_configured: bool

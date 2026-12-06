@@ -10,7 +10,7 @@ from fastapi import Depends, FastAPI, Query, Request, WebSocket
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from backend.app.auth import get_current_actor, require_caller, require_dispatcher
+from backend.app.auth import get_current_actor, get_settings, require_caller, require_dispatcher
 from backend.app.config import Settings, load_settings
 from backend.app.dispatch_shadow import DispatchShadow, FixtureDispatchFeed, ShadowReviewRequest
 from backend.app.dispatcher_assistant import read_order_review, valid_agent_runtime
@@ -46,6 +46,7 @@ from backend.app.models import (
     TraceResponse,
 )
 from backend.app.repository import StoreRepository, utc_now_iso
+from backend.app.public_demo import PublicDemo, PublicDemoMiddleware, run_public_voice
 from backend.app.sqlite_store import SQLiteStore
 from backend.app.voice_bridge import voice_websocket_handler
 
@@ -72,15 +73,18 @@ def create_app(
         cfg = settings or load_settings()
         if cfg.dispatcher_assistant_enabled and not valid_agent_runtime(cfg.agent_engine_resource or ""):
             raise ValueError("AGENT_ENGINE_RESOURCE must be a Google Cloud reasoning engine resource name.")
-        repo = store or build_store(cfg)
-        repo.initialize()
-        if cfg.store_mode == "sqlite" and cfg.demo_simulator_enabled:
-            repo.seed_if_empty("standard")
-        if cfg.hosted_demo_enabled:
-            repo.seed_if_empty("expanded")
+        demo = PublicDemo(cfg) if cfg.public_demo_enabled else None
+        repo = None if demo else store or build_store(cfg)
+        if repo is not None:
+            repo.initialize()
+            if cfg.store_mode == "sqlite" and cfg.demo_simulator_enabled:
+                repo.seed_if_empty("standard")
+            if cfg.hosted_demo_enabled:
+                repo.seed_if_empty("expanded")
         app.state.settings = cfg
         app.state.store = repo
-        app.state.service = PourHoldService(store=repo, settings=cfg)
+        app.state.service = PourHoldService(store=repo, settings=cfg) if repo is not None else None
+        app.state.public_demo = demo
         shadow = dispatch_shadow
         if shadow is None and cfg.dispatch_shadow_fixture:
             shadow = DispatchShadow(
@@ -91,7 +95,9 @@ def create_app(
         try:
             yield
         finally:
-            if store is None:
+            if demo is not None:
+                demo.close()
+            elif store is None and repo is not None:
                 repo.close()
 
     app = FastAPI(
@@ -100,6 +106,7 @@ def create_app(
         description="Voice-first ReadyMix Concrete load hold & dispatch escalation service.",
         lifespan=lifespan,
     )
+    app.add_middleware(PublicDemoMiddleware)
 
     @app.exception_handler(PourHoldError)
     async def handle_pourhold_error(
@@ -108,10 +115,11 @@ def create_app(
         return JSONResponse(status_code=exc.status_code, content=exc.payload)
 
     def _service(request: Request) -> PourHoldService:
-        return request.app.state.service
+        workspace = getattr(request.state, "public_workspace", None)
+        return workspace.service if workspace is not None else request.app.state.service
 
     def _cfg(request: Request) -> Settings:
-        return request.app.state.settings
+        return get_settings(request)
 
     # ---------- Health & Auth ----------
 
@@ -124,6 +132,7 @@ def create_app(
             store_mode=cfg.store_mode,
             demo_simulator_enabled=cfg.demo_simulator_enabled and cfg.store_mode == "sqlite",
             hosted_demo_enabled=cfg.hosted_demo_enabled,
+            public_demo_enabled=cfg.public_demo_enabled,
             dispatcher_assistant_enabled=cfg.dispatcher_assistant_enabled,
             gemini_configured=cfg.gemini_configured,
             firestore_configured=cfg.firestore_configured,
@@ -368,6 +377,10 @@ def create_app(
 
     @app.websocket("/ws/voice")
     async def ws_voice(websocket: WebSocket) -> None:
+        workspace = getattr(websocket.state, "public_workspace", None)
+        if workspace is not None:
+            await run_public_voice(voice_websocket_handler, websocket, workspace)
+            return
         service = websocket.app.state.service
         await voice_websocket_handler(websocket, service)
 

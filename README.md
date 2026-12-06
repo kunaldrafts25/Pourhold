@@ -4,7 +4,7 @@ PourHold is a voice-first dispatch prototype for ready-mix concrete. A site supe
 
 [Open the hosted prototype](https://pourhold-630645178731.us-central1.run.app)
 
-The hosted app uses Cloud Run, Firestore, and Vertex Gemini Live. Its dispatch records are fictional. The landing page is public, and the workspaces require separate role tokens supplied by the demo owner. The local default uses SQLite and simulated voice. The read-only ADK assistant is available as source. Gemini Enterprise registration and real dispatch integration are pending.
+The public Cloud Run demo opens without an account. Each browser gets its own fictional queue. Use **Connect voice** for Gemini Live and switch between **Caller Session** and **Dispatcher Queue** to inspect the same receipt. Typed demo mode remains available if the public voice allowance is busy. Public demo data is temporary. The separate operator deployment uses Firestore and authenticated access. The read-only ADK assistant runs on Google Cloud Agent Runtime. Gemini Enterprise app registration and real dispatch integration are pending.
 
 ## Run locally
 
@@ -38,7 +38,7 @@ Open [http://127.0.0.1:8000](http://127.0.0.1:8000). The server seeds the fictio
 
 React and Vite provide the caller and dispatcher views. FastAPI handles authorization, dispatch rules, REST endpoints, and the voice WebSocket. The storage transaction checks eligibility and version before saving a receipt. Delivery events are simulated and tracked separately from hold receipts. A rejected hold or a retry never presents itself as a second successful hold.
 
-The container is built with `Dockerfile`; `cloudbuild.yaml` supplies the Cloud Build image job. A hosted demo uses Firestore with `HOSTED_DEMO_ENABLED=true` and `DEMO_SIMULATOR_ENABLED=false`. Provide role tokens from a secret manager, configure the authorized Google Cloud project and region, and select a Gemini Live model available to that project. With `VOICE_MODE=gemini` and `GEMINI_VERTEX_ENABLED=true`, the backend uses the runtime service account. Hosted mode does not expose the local role selector or fixture reset.
+The container is built with `Dockerfile`. The Cloud Build image job is defined in `cloudbuild.yaml`. Use `PUBLIC_DEMO_ENABLED=true`, `DEMO_SIMULATOR_ENABLED=true`, and `STORE_MODE=sqlite` for an anonymous demo built exclusively from fictional fixtures. The operator deployment uses `HOSTED_DEMO_ENABLED=true`, Firestore, and role tokens supplied via Secret Manager. With `VOICE_MODE=gemini` and `GEMINI_VERTEX_ENABLED=true`, the backend uses the runtime service account for the authorized project, region, and configured Live model.
 
 The optional ADK package defines an assistant that reads orders, cases, and traces and returns authenticated review links. It has no write tools. Its tool client uses `POURHOLD_API_BASE_URL` and `ENTERPRISE_SERVICE_TOKEN`.
 

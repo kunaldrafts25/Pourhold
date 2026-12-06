@@ -171,7 +171,7 @@ export function CallerSessionView({
                     Session {session.session_id}
                   </span>
                 ) : (
-                  "No active WebSocket session"
+                  health.public_demo_enabled ? "Voice starts when you connect" : "No active WebSocket session"
                 )}
               </div>
             </div>
@@ -181,7 +181,8 @@ export function CallerSessionView({
                 className={`ph-badge ${isSimulated ? "ph-badge--simulated" : "ph-badge--live"}`}
                 data-testid="voice-mode-badge"
               >
-                {isFixture ? "SCRIPTED AUDIO FIXTURE" : isSimulated ? "SIMULATED VOICE" : "GEMINI AUDIO MODE"}
+                {isFixture ? "SCRIPTED AUDIO FIXTURE" : isSimulated
+                  ? (health.public_demo_enabled ? "TYPED DEMO MODE" : "SIMULATED VOICE") : "GEMINI AUDIO MODE"}
               </span>
               <span
                 className={`ph-badge ${
@@ -201,7 +202,7 @@ export function CallerSessionView({
             {/* Audio & Connection Controls */}
             <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center", justifyContent: "space-between" }}>
               <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-                {!micActive ? (
+                {health.public_demo_enabled && isSimulated ? null : !micActive ? (
                   <button
                     type="button"
                     className="ph-btn ph-btn--primary"
@@ -229,7 +230,7 @@ export function CallerSessionView({
                   disabled={!isCallerActor}
                   data-testid="btn-ws-reconnect"
                 >
-                  Reconnect
+                  {health.public_demo_enabled && wsStatus !== "CONNECTED" ? "Connect voice" : "Reconnect"}
                 </button>
 
                 <button
@@ -244,7 +245,7 @@ export function CallerSessionView({
               </div>
 
               <span className="ph-mono" style={{ fontSize: 11, color: "var(--muted)" }}>
-                {isSimulated ? "Simulated mode uses typed turns" : "Say the order ID and load number"}
+                {isSimulated ? "Type the order ID and load number" : "Say the order ID and load number"}
               </span>
             </div>
 

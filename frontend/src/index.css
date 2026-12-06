@@ -235,6 +235,83 @@ textarea {
   flex: 1;
 }
 
+.ph-app--public {
+  --bg-page: #eef3f0;
+  --border: #d6e0da;
+  --action: #145948;
+  --action-hover: #0e3d32;
+}
+
+.ph-app--public .ph-topbar {
+  background: #fcfdfb;
+  box-shadow: none;
+}
+
+.ph-app--public .ph-brand-title {
+  font-size: 26px;
+}
+
+.ph-app--public .ph-tab {
+  min-height: 44px;
+}
+
+.ph-app--public .ph-card {
+  border-radius: 12px;
+}
+
+.ph-workspace-intro {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
+  gap: 24px;
+  align-items: end;
+  padding: clamp(20px, 4vw, 40px);
+  margin-bottom: 20px;
+  border-radius: 14px;
+  background: #142d26;
+  color: #f5fbf7;
+}
+
+.ph-workspace-site,
+.ph-workspace-example > span {
+  display: block;
+  color: #e5ba77;
+  font-size: 0.83rem;
+  font-weight: 700;
+}
+
+.ph-workspace-intro h2 {
+  font-size: clamp(2.2rem, 5vw, 3.5rem);
+  line-height: 1;
+  letter-spacing: -0.05em;
+  margin: 10px 0 12px;
+}
+
+.ph-workspace-intro p,
+.ph-workspace-example small {
+  color: #d2e3d9;
+  margin: 0;
+}
+
+.ph-workspace-example {
+  display: grid;
+  gap: 4px;
+  padding: 14px 0 0;
+  border-top: 1px solid #608579;
+}
+
+.ph-workspace-example strong {
+  font-size: clamp(1rem, 2.1vw, 1.4rem);
+  font-weight: 650;
+}
+
+@media (max-width: 640px) {
+  .ph-workspace-intro {
+    grid-template-columns: 1fr;
+    gap: 16px;
+    margin-bottom: 14px;
+  }
+}
+
 .ph-review-scope,
 .ph-review-summary {
   margin: 0;

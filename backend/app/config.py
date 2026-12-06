@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass
 from pathlib import Path
+from secrets import token_urlsafe
 from typing import Literal, Mapping
 
 from dotenv import dotenv_values
@@ -100,6 +101,7 @@ class Settings:
     dispatch_shadow_fixture: Path | None = None
     hosted_demo_enabled: bool = False
     gemini_vertex_enabled: bool = False
+    public_demo_enabled: bool = False
 
     @property
     def gemini_configured(self) -> bool:
@@ -107,7 +109,7 @@ class Settings:
 
     @property
     def firestore_configured(self) -> bool:
-        return bool(self.google_cloud_project)
+        return bool(self.store_mode == "firestore" and self.google_cloud_project)
 
     @property
     def enterprise_configured(self) -> bool:
@@ -199,8 +201,14 @@ def load_settings(
         default=False,
     )
     hosted_demo_enabled = _parse_bool(raw.get("HOSTED_DEMO_ENABLED"), "HOSTED_DEMO_ENABLED")
+    public_demo_enabled = _parse_bool(raw.get("PUBLIC_DEMO_ENABLED"), "PUBLIC_DEMO_ENABLED")
     if hosted_demo_enabled and (store_cfg.store_mode != "firestore" or demo_simulator_enabled):
         raise ConfigurationError("HOSTED_DEMO_ENABLED requires Firestore and local simulator controls disabled.")
+    if public_demo_enabled and (
+        store_cfg.store_mode != "sqlite" or not demo_simulator_enabled or hosted_demo_enabled
+        or _clean_optional(raw.get("DISPATCH_SHADOW_FIXTURE"))
+    ):
+        raise ConfigurationError("PUBLIC_DEMO_ENABLED requires SQLite, fictional fixtures, and the simulator.")
     gemini_vertex_enabled = _parse_bool(raw.get("GEMINI_VERTEX_ENABLED"), "GEMINI_VERTEX_ENABLED")
 
     gemini_api_key = _clean_optional(raw.get("GEMINI_API_KEY"))
@@ -224,6 +232,11 @@ def load_settings(
     token_values: dict[str, str] = {}
     for key in ("CALLER_TOKEN", "DISPATCHER_TOKEN", "ENTERPRISE_SERVICE_TOKEN"):
         val = raw.get(key)
+        if public_demo_enabled:
+            # Public role credentials are minted independently per browser.
+            # No global role credential is accepted by the public middleware.
+            token_values[key] = token_urlsafe(32)
+            continue
         if _is_placeholder(val):
             raise ConfigurationError(
                 f"{key} must be configured with a non-placeholder secret token."
@@ -265,5 +278,6 @@ def load_settings(
         session_ttl_seconds=session_ttl_seconds,
         hosted_demo_enabled=hosted_demo_enabled,
         gemini_vertex_enabled=gemini_vertex_enabled,
+        public_demo_enabled=public_demo_enabled,
         dispatch_shadow_fixture=Path(raw["DISPATCH_SHADOW_FIXTURE"]) if raw.get("DISPATCH_SHADOW_FIXTURE") else None,
     )

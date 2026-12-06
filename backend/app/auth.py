@@ -69,14 +69,15 @@ def extract_bearer_token(authorization: str | None) -> str | None:
 
 
 def get_settings(request: Request) -> Settings:
-    return request.app.state.settings
+    workspace = getattr(request.state, "public_workspace", None)
+    return workspace.service.settings if workspace is not None else request.app.state.settings
 
 
 async def get_current_actor(
     request: Request,
     authorization: Annotated[str | None, Header()] = None,
 ) -> ActorContext:
-    settings: Settings = request.app.state.settings
+    settings = get_settings(request)
     token = extract_bearer_token(authorization)
     if token is None and authorization:
         raise PourHoldError(

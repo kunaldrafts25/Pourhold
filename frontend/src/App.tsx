@@ -78,6 +78,7 @@ export function App() {
   const [authError, setAuthError] = useState<string | null>(null);
   const [manualTokenInput, setManualTokenInput] = useState("");
   const [showManualToken, setShowManualToken] = useState(false);
+  const [switchingWorkspace, setSwitchingWorkspace] = useState(false);
 
   // Shared domain data
   const [orders, setOrders] = useState<OrderView[]>([]);
@@ -507,7 +508,7 @@ export function App() {
   }, []);
 
   const applyAuthenticatedToken = useCallback(
-    async (newToken: string) => {
+    async (newToken: string, startVoice = true) => {
       setAuthError(null);
       const me = await getAuthMe(newToken);
       if (me.role === "caller" && !pendingHoldRef.current) pendingHoldRef.current = readPendingHold();
@@ -527,7 +528,7 @@ export function App() {
         : me.role === "caller" ? sessionStorage.getItem(CALLER_ORDER_KEY) : null;
       await refreshDomainData(newToken, requestedOrder || selectedOrderId, true);
       if (viewTokenRef.current !== newToken) return me;
-      if (me.role === "caller") {
+      if (me.role === "caller" && startVoice) {
         connectCallerWs(newToken, false);
       } else {
         disconnectCallerWs();
@@ -550,7 +551,7 @@ export function App() {
         setTelemetry((prev) => ({ ...prev, simulated: h.voice_mode === "simulated" }));
 
         const savedToken = sessionStorage.getItem(STORAGE_TOKEN_KEY);
-        if (savedToken) {
+        if (savedToken && !h.public_demo_enabled) {
           try {
             await applyAuthenticatedToken(savedToken);
             return;
@@ -564,9 +565,10 @@ export function App() {
         }
 
         if (h.demo_simulator_enabled) {
-          const demo = await requestDemoToken("caller_tower_b");
+          const persona = h.public_demo_enabled && activeView === "dispatcher" ? "dispatcher_plant_01" : "caller_tower_b";
+          const demo = await requestDemoToken(persona);
           if (!cancelled) {
-            await applyAuthenticatedToken(demo.token);
+            await applyAuthenticatedToken(demo.token, !h.public_demo_enabled);
           }
         }
       } catch (err) {
@@ -605,9 +607,31 @@ export function App() {
     setDispatchFeedback(null);
     try {
       const res = await requestDemoToken(persona);
-      await applyAuthenticatedToken(res.token);
+      await applyAuthenticatedToken(res.token, !health?.public_demo_enabled);
     } catch (err) {
       setAuthError(err instanceof Error ? err.message : "Failed to switch demo persona.");
+    }
+  };
+
+  const openWorkspace = async (view: ViewTab) => {
+    if (!health?.public_demo_enabled) {
+      handleSelectView(view);
+      return;
+    }
+    if (view === activeView || switchingWorkspace || !actor) return;
+    setSwitchingWorkspace(true);
+    setAuthError(null);
+    setDispatchFeedback(null);
+    try {
+      const persona = view === "caller" ? "caller_tower_b" : "dispatcher_plant_01";
+      const demo = await requestDemoToken(persona);
+      await applyAuthenticatedToken(demo.token, false);
+      setActiveView(view);
+      sessionStorage.setItem(STORAGE_VIEW_KEY, view);
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : "Could not switch workspaces.");
+    } finally {
+      setSwitchingWorkspace(false);
     }
   };
 
@@ -845,7 +869,7 @@ export function App() {
   };
 
   return (
-    <div className="ph-app">
+    <div className={`ph-app${health?.public_demo_enabled ? " ph-app--public" : ""}`}>
       <header className="ph-topbar">
         <div className="ph-topbar-inner">
           <div className="ph-brand">
@@ -862,7 +886,8 @@ export function App() {
               <button
                 type="button"
                 className={`ph-tab ${activeView === "caller" ? "active" : ""}`}
-                onClick={() => handleSelectView("caller")}
+                onClick={() => void openWorkspace("caller")}
+                disabled={switchingWorkspace}
                 aria-current={activeView === "caller" ? "page" : undefined}
                 data-testid="nav-tab-caller"
               >
@@ -871,7 +896,8 @@ export function App() {
               <button
                 type="button"
                 className={`ph-tab ${activeView === "dispatcher" ? "active" : ""}`}
-                onClick={() => handleSelectView("dispatcher")}
+                onClick={() => void openWorkspace("dispatcher")}
+                disabled={switchingWorkspace}
                 aria-current={activeView === "dispatcher" ? "page" : undefined}
                 data-testid="nav-tab-dispatcher"
               >
@@ -879,11 +905,11 @@ export function App() {
               </button>
             </nav>
             {(health?.demo_simulator_enabled || health?.hosted_demo_enabled) && (
-              <span className="ph-source-label">Dispatch source: Simulator</span>
+              <span className="ph-source-label">{health.public_demo_enabled ? "Fictional dispatch · Public demo" : "Dispatch source: Simulator"}</span>
             )}
 
             {/* Compact Demo Login Selector / Token Auth */}
-            <div className={`ph-auth-selector${health?.demo_simulator_enabled ? " ph-auth-selector--demo" : ""}`} role="region" aria-label="Authentication Selector">
+            {health && !health.public_demo_enabled && <div className={`ph-auth-selector${health.demo_simulator_enabled ? " ph-auth-selector--demo" : ""}`} role="region" aria-label="Authentication Selector">
               {health?.demo_simulator_enabled && (
                 <select
                   aria-label="Demo Persona Login Selector"
@@ -953,12 +979,30 @@ export function App() {
                   Sign Out
                 </button>
               )}
-            </div>
+            </div>}
           </div>
         </div>
       </header>
 
       <main className="ph-main">
+        {health?.public_demo_enabled && (
+          <section className="ph-workspace-intro" aria-labelledby="ph-workspace-title">
+            <div>
+              <span className="ph-workspace-site">{activeView === "caller" ? "Tower B · Site office" : "Plant 01 · Dispatch desk"}</span>
+              <h2 id="ph-workspace-title">{activeView === "caller" ? "Voice dispatch" : "Plant queue"}</h2>
+              <p>{activeView === "caller"
+                ? "Check a delivery or pause a specific load before batching."
+                : "Review holds, release a load, and track a truck through delivery."}</p>
+            </div>
+            <div className="ph-workspace-example">
+              <span>{activeView === "caller" ? "Try a voice request" : "Review the sample order"}</span>
+              <strong>{activeView === "caller" ? "“RMC-417, load 2 hold karo.”" : "RMC-417 · Tower B"}</strong>
+              <small>{activeView === "caller"
+                ? "Connect voice, then speak or type. Check the exact load before confirming."
+                : "Hold and release receipts stay visible while this demo workspace is active."}</small>
+            </div>
+          </section>
+        )}
         {health?.hosted_demo_enabled && !actor && (
           <section className="ph-welcome" aria-labelledby="ph-welcome-title">
             <div>
@@ -1000,9 +1044,11 @@ export function App() {
           </div>
         )}
 
-        {health && (!health.hosted_demo_enabled || actor) && activeView === "caller" && (
+        {health && (!health.public_demo_enabled || actor?.role === "caller") && (!health.hosted_demo_enabled || actor) && activeView === "caller" && (
           <CallerSessionView
-            health={health}
+            health={health.public_demo_enabled && wsStatus === "CONNECTED" && session
+              ? { ...health, voice_mode: telemetry.simulated ? "simulated" : "gemini" }
+              : health}
             actor={actor}
             wsStatus={wsStatus}
             wsDetail={wsDetail}
@@ -1033,7 +1079,7 @@ export function App() {
           />
         )}
 
-        {health && (!health.hosted_demo_enabled || actor) && activeView === "dispatcher" && (
+        {health && (!health.public_demo_enabled || actor?.role === "dispatcher") && (!health.hosted_demo_enabled || actor) && activeView === "dispatcher" && (
           <DispatcherQueueView
             health={health}
             actor={actor}
