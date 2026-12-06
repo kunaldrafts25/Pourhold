@@ -122,6 +122,7 @@ export function CallerSessionView({
   const isFixture = health.voice_fixture === true;
   const isLocalTiming = isSimulated || isFixture || telemetry.simulated;
   const isCallerActor = actor?.role === "caller";
+  const waitingForPublicConnection = health.public_demo_enabled && wsStatus !== "CONNECTED";
   const canSendTurn = isCallerActor && wsStatus === "CONNECTED" && !outcomeNotice;
 
   const handleSubmitTurn = (ev: FormEvent) => {
@@ -202,7 +203,7 @@ export function CallerSessionView({
             {/* Audio & Connection Controls */}
             <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center", justifyContent: "space-between" }}>
               <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-                {health.public_demo_enabled && isSimulated ? null : !micActive ? (
+                {health.public_demo_enabled && (isSimulated || waitingForPublicConnection) ? null : !micActive ? (
                   <button
                     type="button"
                     className="ph-btn ph-btn--primary"
@@ -225,15 +226,15 @@ export function CallerSessionView({
 
                 <button
                   type="button"
-                  className="ph-btn"
+                  className={waitingForPublicConnection ? "ph-btn ph-btn--primary" : "ph-btn"}
                   onClick={onReconnect}
-                  disabled={!isCallerActor}
+                  disabled={!isCallerActor || wsStatus === "CONNECTING"}
                   data-testid="btn-ws-reconnect"
                 >
-                  {health.public_demo_enabled && wsStatus !== "CONNECTED" ? "Connect voice" : "Reconnect"}
+                  {waitingForPublicConnection ? (wsStatus === "CONNECTING" ? "Connecting…" : "Connect voice") : "Reconnect"}
                 </button>
 
-                <button
+                {!waitingForPublicConnection && <button
                   type="button"
                   className="ph-btn ph-btn--amber"
                   onClick={onBargeIn}
@@ -241,7 +242,7 @@ export function CallerSessionView({
                   data-testid="btn-barge-in"
                 >
                   Interrupt
-                </button>
+                </button>}
               </div>
 
               <span className="ph-mono" style={{ fontSize: 11, color: "var(--muted)" }}>
@@ -535,7 +536,7 @@ export function CallerSessionView({
             </div>
           </div>
 
-          <div className="ph-card">
+          {(!health.public_demo_enabled || telemetry.e2eFirstAudioMs !== null || telemetry.confirmToCommitMs !== null) && <div className="ph-card">
             <div className="ph-card-head">
               <h2 className="ph-card-title">Response timing</h2>
               <span className={`ph-badge ${isLocalTiming ? "ph-badge--simulated" : "ph-badge--live"}`}>
@@ -572,7 +573,7 @@ export function CallerSessionView({
                 </div>
               </div>
             </div>
-          </div>
+          </div>}
         </div>
       </div>
     </section>
