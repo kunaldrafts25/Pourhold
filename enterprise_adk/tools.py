@@ -174,6 +174,8 @@ def _summarize_receipt(receipt: dict[str, Any]) -> dict[str, Any]:
     return {
         "operation_id": receipt.get("operation_id"),
         "receipt_code": receipt.get("receipt_code"),
+        "order_id": receipt.get("order_id"),
+        "load_id": receipt.get("load_id"),
         "action_type": receipt.get("action_type"),
         "outcome": receipt.get("outcome"),
         "reason_code": receipt.get("reason_code"),
@@ -372,6 +374,7 @@ def find_order(
                     {
                         "operation_id": r.get("operation_id"),
                         "receipt_code": r.get("receipt_code"),
+                        "load_id": r.get("load_id"),
                         "outcome": r.get("outcome"),
                         "reason_code": r.get("reason_code"),
                         "created_at": r.get("created_at"),

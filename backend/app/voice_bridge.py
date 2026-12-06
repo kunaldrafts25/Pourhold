@@ -20,6 +20,7 @@ from backend.app.auth import extract_bearer_token, resolve_actor_from_token
 from backend.app.domain import PourHoldService
 from backend.app.hold_dialogue import HoldDialogue
 from backend.app.models import (
+    ActionProposalRecord,
     ActorContext,
     ConfirmHoldRequest,
     OrderView,
@@ -621,6 +622,8 @@ async def _run_gemini_loop(
         "drop_provider_playback": False,
         "grounded_playback": False,
         "fallback_prompt": "",
+        "voice_offer_candidate": None,
+        "armed_voice_offer": None,
     }
 
     async with client.aio.live.connect(
@@ -693,6 +696,7 @@ async def _run_gemini_loop(
                         state["latest_user_transcript"] = ""
                         state["fallback_prompt"] = ""
                         state["drop_provider_playback"] = True
+                        state["armed_voice_offer"] = state["voice_offer_candidate"] = None
                         await _handle_barge_in(
                             websocket,
                             service,
@@ -721,6 +725,7 @@ async def _run_gemini_loop(
                 spoken_id = "R M C " + " ".join(prep.order.order_id.removeprefix("RMC-"))
                 state["fallback_prompt"] = f"Order {spoken_id}, load {prep.load.load_seq}. Your response is next."
                 payload = prep.model_dump()
+                state["voice_offer_candidate"] = (prep.proposal.proposal_id, utterance.casefold())
                 await _send_json(websocket, {"type": "proposal_ready", **payload})
                 return payload
             except PourHoldError as exc:
@@ -777,10 +782,98 @@ async def _run_gemini_loop(
             await _send_json(websocket, event)
             return payload
 
+        async def _commit_observed_confirmation(args: dict[str, Any], observed_transcript: str) -> dict[str, Any]:
+            t0 = time.perf_counter()
+            # Security boundary: ONLY trust server-observed user speech transcription;
+            # NEVER fall back to model-supplied confirmation_transcript or explicit_confirm=True.
+            try:
+                req = ConfirmHoldRequest.model_validate({
+                    "session_id": session_id,
+                    "proposal_id": args.get("proposal_id"),
+                    "revision": args.get("revision"),
+                    "operation_id": args.get("operation_id"),
+                    "transcript": observed_transcript,
+                }, strict=True)
+                if observed_transcript:
+                    proposal = await anyio.to_thread.run_sync(service.store.get_proposal, req.proposal_id)
+                    if proposal and proposal.session_id == session_id and proposal.operation_id == req.operation_id:
+                        await _send_json(websocket, {
+                            "type": "hold_confirmation_pending",
+                            "operation_id": req.operation_id,
+                            "session_id": session_id,
+                            "order_id": proposal.order_id,
+                            "proposal_id": proposal.proposal_id,
+                        })
+                res = await anyio.to_thread.run_sync(
+                    service.confirm_hold,
+                    actor,
+                    req,
+                )
+                elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+                payload = res.model_dump()
+                await _send_json(
+                    websocket,
+                    {
+                        "type": "hold_outcome",
+                        **payload,
+                        "timing": {"confirm_to_commit_ms": elapsed_ms, "simulated": False},
+                    },
+                )
+                await _send_json(
+                    websocket,
+                    {
+                        "type": "latency_metric",
+                        "e2e_first_audio_ms": None,
+                        "confirm_to_commit_ms": elapsed_ms,
+                        "simulated": False,
+                    },
+                )
+                return payload
+            except PourHoldError as exc:
+                elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+                ev_type = (
+                    "hold_outcome"
+                    if exc.code in ("BATCHING_STARTED", "STALE_PROPOSAL", "VERSION_CONFLICT", "INVALID_LOAD_STATUS")
+                    else "clarification_or_refusal"
+                )
+                await _send_json(
+                    websocket,
+                    {
+                        "type": ev_type,
+                        **exc.payload,
+                        "timing": {"confirm_to_commit_ms": elapsed_ms, "simulated": False},
+                    },
+                )
+                return exc.payload
+
+        async def _pending_voice_confirmation(utterance: str) -> ActionProposalRecord | None:
+            armed = state["armed_voice_offer"]
+            if not utterance or not armed:
+                return None
+            offer_id, request_text = armed
+            if utterance.casefold() == request_text:
+                return None
+            session = await anyio.to_thread.run_sync(service.store.get_session, session_id)
+            if not session or session.active_proposal_id != offer_id:
+                return None
+            proposal = await anyio.to_thread.run_sync(service.store.get_proposal, session.active_proposal_id)
+            if not proposal or proposal.status != "PENDING_CONFIRM":
+                return None
+            evaluation = evaluate_confirmation(
+                utterance, explicit_confirm=False, target_order_id=proposal.order_id,
+                target_load_seq=proposal.load_seq, target_site=session.site_scope,
+            )
+            return proposal if evaluation.confirmed else None
+
         async def _execute_tool(fc: Any) -> dict[str, Any]:
             name = fc.name
             args = dict(fc.args or {})
             utterance = state["latest_user_transcript"]
+            if settings.gemini_vertex_enabled and not mentions_order_status(utterance):
+                if await _pending_voice_confirmation(utterance):
+                    # The provider may call the wrong tool or skip tool calling entirely.
+                    # Only a completed, fresh transcript can commit the armed offer.
+                    return {"ok": False, "code": "VOICE_CONFIRMATION_PENDING", "message": "Wait for the backend to verify the final transcript."}
             if name in {"get_order_status", "prepare_hold", "confirm_hold"} and mentions_order_status(utterance):
                 return await _report_order_status(utterance)
             if name in {"get_order_status", "prepare_hold", "confirm_hold"} and dialogue.followup(session_id, utterance):
@@ -792,70 +885,10 @@ async def _run_gemini_loop(
                 return await _prepare_observed_request()
 
             if name == "confirm_hold":
-                t0 = time.perf_counter()
-                # Security boundary: ONLY trust server-observed user speech transcription;
-                # NEVER fall back to model-supplied confirmation_transcript or explicit_confirm=True.
-                observed_transcript = str(state["latest_user_transcript"] or "").strip()
+                if settings.gemini_vertex_enabled:
+                    return {"ok": False, "code": "NO_EXACT_CONFIRMATION", "message": "Wait for the caller to confirm the offered load."}
                 state["latest_user_transcript"] = ""
-                try:
-                    req = ConfirmHoldRequest.model_validate({
-                        "session_id": session_id,
-                        "proposal_id": args.get("proposal_id"),
-                        "revision": args.get("revision"),
-                        "operation_id": args.get("operation_id"),
-                        "transcript": observed_transcript,
-                    }, strict=True)
-                    if observed_transcript:
-                        proposal = await anyio.to_thread.run_sync(service.store.get_proposal, req.proposal_id)
-                        if proposal and proposal.session_id == session_id and proposal.operation_id == req.operation_id:
-                            await _send_json(websocket, {
-                                "type": "hold_confirmation_pending",
-                                "operation_id": req.operation_id,
-                                "session_id": session_id,
-                                "order_id": proposal.order_id,
-                                "proposal_id": proposal.proposal_id,
-                            })
-                    res = await anyio.to_thread.run_sync(
-                        service.confirm_hold,
-                        actor,
-                        req,
-                    )
-                    elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
-                    payload = res.model_dump()
-                    await _send_json(
-                        websocket,
-                        {
-                            "type": "hold_outcome",
-                            **payload,
-                            "timing": {"confirm_to_commit_ms": elapsed_ms, "simulated": False},
-                        },
-                    )
-                    await _send_json(
-                        websocket,
-                        {
-                            "type": "latency_metric",
-                            "e2e_first_audio_ms": None,
-                            "confirm_to_commit_ms": elapsed_ms,
-                            "simulated": False,
-                        },
-                    )
-                    return payload
-                except PourHoldError as exc:
-                    elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
-                    ev_type = (
-                        "hold_outcome"
-                        if exc.code in ("BATCHING_STARTED", "STALE_PROPOSAL", "VERSION_CONFLICT", "INVALID_LOAD_STATUS")
-                        else "clarification_or_refusal"
-                    )
-                    await _send_json(
-                        websocket,
-                        {
-                            "type": ev_type,
-                            **exc.payload,
-                            "timing": {"confirm_to_commit_ms": elapsed_ms, "simulated": False},
-                        },
-                    )
-                    return exc.payload
+                return await _commit_observed_confirmation(args, utterance.strip())
 
             return {"ok": False, "code": "UNKNOWN_TOOL", "message": f"Unknown tool {name}"}
 
@@ -892,6 +925,16 @@ async def _run_gemini_loop(
             utterance = state["latest_user_transcript"]
             if not utterance:
                 return
+            if settings.gemini_vertex_enabled and not mentions_order_status(utterance):
+                confirmed = await _pending_voice_confirmation(utterance)
+                if confirmed:
+                    state["armed_voice_offer"] = None
+                    result = await _commit_observed_confirmation({
+                        "proposal_id": confirmed.proposal_id, "revision": confirmed.revision,
+                        "operation_id": confirmed.operation_id,
+                    }, utterance)
+                    state["fallback_prompt"] = result.get("spoken_message") or result.get("message") or ""
+                    return
             session = await anyio.to_thread.run_sync(service.store.get_session, session_id)
             proposal = (await anyio.to_thread.run_sync(service.store.get_proposal, session.active_proposal_id)
                         if session and session.active_proposal_id else None)
@@ -933,6 +976,7 @@ async def _run_gemini_loop(
                         state["latest_user_transcript"] = ""
                         state["fallback_prompt"] = ""
                         state["drop_provider_playback"] = True
+                        state["armed_voice_offer"] = state["voice_offer_candidate"] = None
                         await _handle_barge_in(
                             websocket,
                             service,
@@ -948,6 +992,7 @@ async def _run_gemini_loop(
                             state["latest_user_transcript"] = ""
                             state["fallback_prompt"] = ""
                             state["drop_provider_playback"] = True
+                            state["armed_voice_offer"] = state["voice_offer_candidate"] = None
                             await _handle_barge_in(
                                 websocket, service, actor, session_id, "gemini_vad_interrupted"
                             )
@@ -1024,7 +1069,7 @@ async def _run_gemini_loop(
                                 result = exc.payload if isinstance(exc, PourHoldError) else {
                                     "ok": False, "code": "INVALID_TOOL_ARGUMENTS", "message": "Invalid tool arguments."
                                 }
-                            if observed and fc.name in ("get_order_status", "prepare_hold", "confirm_hold"):
+                            if observed and fc.name in ("get_order_status", "prepare_hold", "confirm_hold") and result.get("code") != "VOICE_CONFIRMATION_PENDING":
                                 state["grounded_playback"] = True
                                 if not state["fallback_prompt"]:
                                     state["fallback_prompt"] = result.get("spoken_message") or result.get("message") or ""
@@ -1047,6 +1092,9 @@ async def _run_gemini_loop(
                             await gemini_session.send_tool_response(function_responses=responses)
                     if sc and getattr(sc, "turn_complete", False):
                         await _finish_unresolved_turn()
+                        if state["voice_offer_candidate"]:
+                            state["armed_voice_offer"] = state["voice_offer_candidate"]
+                            state["voice_offer_candidate"] = None
                         prompt = state["fallback_prompt"]
                         if prompt and not state["first_audio_logged"]:
                             await _send_json(websocket, {"type": "assistant_prompt", "text": prompt})
