@@ -1,0 +1,17 @@
+.env*
+*.key
+*credentials*.json
+*service-account*.json
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+backend/data/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite*
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
